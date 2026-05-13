@@ -2,9 +2,13 @@ const BASE_URL = 'http://qr.cmpedu.com/CmpBookResource/show_resource.do';
 const STORAGE_KEY = 'cmpResources';
 const LAST_ID_KEY = 'lastId';
 
+const AUTO_MAX_STEPS = 500;
+const AUTO_DELAY_MS = 250;
+
 const $ = (id) => document.getElementById(id);
 const urlInput = $('urlInput');
 const loadBtn = $('loadBtn');
+const autoBtn = $('autoBtn');
 const prevBtn = $('prevBtn');
 const nextBtn = $('nextBtn');
 const currentIdEl = $('currentId');
@@ -36,6 +40,7 @@ async function init() {
   renderTable();
 
   loadBtn.addEventListener('click', handleLoad);
+  autoBtn.addEventListener('click', handleAutoExtract);
   urlInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') handleLoad();
   });
@@ -77,26 +82,30 @@ async function navigate(delta) {
 }
 
 function setBusy(busy) {
-  [loadBtn, prevBtn, nextBtn].forEach(b => b.disabled = busy);
+  [loadBtn, autoBtn, prevBtn, nextBtn].forEach(b => b.disabled = busy);
+}
+
+async function fetchAndParse(id) {
+  const url = `${BASE_URL}?id=${id}`;
+  const res = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const html = new TextDecoder('utf-8').decode(buf);
+  const data = parseHtml(html);
+  return { id, url, ...data, fetchedAt: Date.now() };
 }
 
 async function loadId(id) {
   setStatus(`正在加载 id=${id} ...`);
   setBusy(true);
   try {
-    const url = `${BASE_URL}?id=${id}`;
-    const res = await fetch(url, { credentials: 'omit', cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const buf = await res.arrayBuffer();
-    const html = new TextDecoder('utf-8').decode(buf);
-    const data = parseHtml(html);
-    if (!data.name && !data.resName && !data.resSize) {
+    const item = await fetchAndParse(id);
+    if (!item.name && !item.resName && !item.resSize) {
       throw new Error('未能提取到资源信息（可能是无效 ID 或页面结构变更）');
     }
-    const item = { id, url, ...data, fetchedAt: Date.now() };
     currentId = id;
     currentIdEl.textContent = String(id);
-    urlInput.value = url;
+    urlInput.value = item.url;
     showCurrent(item);
     upsertItem(item);
     await persist();
@@ -107,6 +116,71 @@ async function loadId(id) {
   } finally {
     setBusy(false);
   }
+}
+
+async function handleAutoExtract() {
+  const startId = parseIdFromInput(urlInput.value);
+  if (startId == null) {
+    setStatus('请输入有效的 URL 或纯数字 ID', 'error');
+    return;
+  }
+  setStatus(`自动提取：加载起点 id=${startId} ...`);
+  setBusy(true);
+  let collected = 0;
+  try {
+    const start = await fetchAndParse(startId);
+    if (!start.name) {
+      throw new Error('起点未取到名称，无法判断边界');
+    }
+    const baseName = start.name;
+    currentId = startId;
+    currentIdEl.textContent = String(startId);
+    urlInput.value = start.url;
+    showCurrent(start);
+    upsertItem(start);
+    collected += 1;
+    await persist();
+    renderTable();
+
+    const walk = async (delta) => {
+      const dir = delta < 0 ? '向上' : '向下';
+      for (let step = 1; step <= AUTO_MAX_STEPS; step++) {
+        const id = startId + delta * step;
+        if (id < 1) return { reason: '到达最小 ID', id };
+        setStatus(`自动提取（${dir}）：id=${id}，已收集 ${collected} 条`);
+        await sleep(AUTO_DELAY_MS);
+        let item;
+        try {
+          item = await fetchAndParse(id);
+        } catch (e) {
+          return { reason: `请求失败（${e.message}）`, id };
+        }
+        if (!item.name) return { reason: '无名称', id };
+        if (item.name !== baseName) return { reason: `名称变化为「${item.name}」`, id };
+        upsertItem(item);
+        collected += 1;
+        await persist();
+        renderTable();
+      }
+      return { reason: `达到最大步数 ${AUTO_MAX_STEPS}`, id: startId + delta * AUTO_MAX_STEPS };
+    };
+
+    const upRes = await walk(-1);
+    const downRes = await walk(1);
+    setStatus(
+      `自动提取完成：共收集 ${collected} 条（基准名称「${baseName}」）。`
+      + ` 向上止于 id=${upRes.id}（${upRes.reason}）； 向下止于 id=${downRes.id}（${downRes.reason}）。`,
+      'success'
+    );
+  } catch (e) {
+    setStatus(`自动提取失败：${e.message}（已收集 ${collected} 条）`, 'error');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
 }
 
 function parseHtml(html) {
@@ -194,13 +268,33 @@ function renderTable() {
   });
 }
 
+let clearArmedTimer = null;
+function resetClearBtn() {
+  clearBtn.textContent = '清空';
+  clearBtn.classList.remove('danger');
+  if (clearArmedTimer) {
+    clearTimeout(clearArmedTimer);
+    clearArmedTimer = null;
+  }
+}
+
 async function clearAll() {
-  if (items.length === 0) return;
-  if (!confirm(`确认清空全部 ${items.length} 条已收集的条目？`)) return;
+  if (items.length === 0) {
+    setStatus('当前列表已为空');
+    return;
+  }
+  if (!clearArmedTimer) {
+    clearBtn.textContent = `再次点击确认清空 ${items.length} 条`;
+    clearBtn.classList.add('danger');
+    setStatus('点击「清空」按钮以确认（3 秒内有效）', 'error');
+    clearArmedTimer = setTimeout(resetClearBtn, 3000);
+    return;
+  }
+  resetClearBtn();
   items = [];
   await persist();
   renderTable();
-  setStatus('已清空');
+  setStatus('已清空', 'success');
 }
 
 function exportHtml() {

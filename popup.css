@@ -53,6 +53,12 @@ button.primary {
   border-color: #1a73e8;
 }
 button.primary:hover:not(:disabled) { background: #1765c1; }
+button.danger {
+  background: #d93025;
+  color: #fff;
+  border-color: #d93025;
+}
+button.danger:hover:not(:disabled) { background: #b3261d; }
 
 .id-display {
   font-family: ui-monospace, Consolas, monospace;
