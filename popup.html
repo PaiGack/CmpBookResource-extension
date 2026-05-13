@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+  <meta charset="utf-8">
+  <title>机工社资源提取</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <h2>机工社资源提取</h2>
+
+    <div class="row">
+      <input id="urlInput" type="text" placeholder="输入完整 URL 或 ID（如 188971）" autocomplete="off">
+      <button id="loadBtn" class="primary">提取</button>
+    </div>
+
+    <div class="row nav">
+      <button id="prevBtn">← 上一个 (id-1)</button>
+      <span class="id-display">当前 ID：<span id="currentId">-</span></span>
+      <button id="nextBtn">下一个 (id+1) →</button>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div id="currentInfo" class="current-info hidden">
+      <div><span class="label">名称</span><span id="curName"></span></div>
+      <div><span class="label">资源名称</span><span id="curResName"></span></div>
+      <div><span class="label">资源大小</span><span id="curResSize"></span></div>
+    </div>
+
+    <div class="list-section">
+      <div class="list-header">
+        <span>已收集 <strong id="count">0</strong> 条</span>
+        <button id="clearBtn">清空</button>
+        <button id="exportBtn" class="primary">导出 HTML</button>
+      </div>
+      <div class="table-wrap">
+        <table id="dataTable">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>名称</th>
+              <th>资源名称</th>
+              <th>资源大小</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

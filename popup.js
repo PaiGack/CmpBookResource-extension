@@ -1,0 +1,272 @@
+const BASE_URL = 'http://qr.cmpedu.com/CmpBookResource/show_resource.do';
+const STORAGE_KEY = 'cmpResources';
+const LAST_ID_KEY = 'lastId';
+
+const $ = (id) => document.getElementById(id);
+const urlInput = $('urlInput');
+const loadBtn = $('loadBtn');
+const prevBtn = $('prevBtn');
+const nextBtn = $('nextBtn');
+const currentIdEl = $('currentId');
+const statusEl = $('status');
+const currentInfoEl = $('currentInfo');
+const curName = $('curName');
+const curResName = $('curResName');
+const curResSize = $('curResSize');
+const countEl = $('count');
+const clearBtn = $('clearBtn');
+const exportBtn = $('exportBtn');
+const tableBody = $('tableBody');
+
+let currentId = null;
+let items = []; // { id, url, name, resName, resSize, fetchedAt }
+
+init();
+
+async function init() {
+  const data = await chrome.storage.local.get([STORAGE_KEY, LAST_ID_KEY]);
+  items = data[STORAGE_KEY] || [];
+  if (typeof data[LAST_ID_KEY] === 'number') {
+    currentId = data[LAST_ID_KEY];
+    currentIdEl.textContent = String(currentId);
+    urlInput.value = String(currentId);
+    const last = items.find(x => x.id === currentId);
+    if (last) showCurrent(last);
+  }
+  renderTable();
+
+  loadBtn.addEventListener('click', handleLoad);
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') handleLoad();
+  });
+  prevBtn.addEventListener('click', () => navigate(-1));
+  nextBtn.addEventListener('click', () => navigate(1));
+  clearBtn.addEventListener('click', clearAll);
+  exportBtn.addEventListener('click', exportHtml);
+}
+
+function parseIdFromInput(input) {
+  const v = (input || '').trim();
+  if (!v) return null;
+  const urlMatch = v.match(/[?&]id=(\d+)/);
+  if (urlMatch) return parseInt(urlMatch[1], 10);
+  if (/^\d+$/.test(v)) return parseInt(v, 10);
+  return null;
+}
+
+async function handleLoad() {
+  const id = parseIdFromInput(urlInput.value);
+  if (id == null) {
+    setStatus('请输入有效的 URL 或纯数字 ID', 'error');
+    return;
+  }
+  await loadId(id);
+}
+
+async function navigate(delta) {
+  if (currentId == null) {
+    setStatus('请先输入并提取一个 ID', 'error');
+    return;
+  }
+  const next = currentId + delta;
+  if (next < 1) {
+    setStatus('已到达最小 ID', 'error');
+    return;
+  }
+  await loadId(next);
+}
+
+function setBusy(busy) {
+  [loadBtn, prevBtn, nextBtn].forEach(b => b.disabled = busy);
+}
+
+async function loadId(id) {
+  setStatus(`正在加载 id=${id} ...`);
+  setBusy(true);
+  try {
+    const url = `${BASE_URL}?id=${id}`;
+    const res = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    const html = new TextDecoder('utf-8').decode(buf);
+    const data = parseHtml(html);
+    if (!data.name && !data.resName && !data.resSize) {
+      throw new Error('未能提取到资源信息（可能是无效 ID 或页面结构变更）');
+    }
+    const item = { id, url, ...data, fetchedAt: Date.now() };
+    currentId = id;
+    currentIdEl.textContent = String(id);
+    urlInput.value = String(id);
+    showCurrent(item);
+    upsertItem(item);
+    await persist();
+    renderTable();
+    setStatus(`已加载 id=${id}`, 'success');
+  } catch (e) {
+    setStatus(`加载失败：${e.message}`, 'error');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function parseHtml(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const name = (doc.querySelector('.video_title')?.textContent || '').trim();
+  let resName = '';
+  let resSize = '';
+  const ps = doc.querySelectorAll('.video_info p, .main_box p, body p');
+  for (const p of ps) {
+    const t = (p.textContent || '').trim();
+    const m1 = t.match(/^资源名称\s*[：:]\s*(.*)$/);
+    if (m1) { resName = m1[1].trim(); continue; }
+    const m2 = t.match(/^资源大小\s*[：:]\s*(.*)$/);
+    if (m2) { resSize = m2[1].trim(); continue; }
+  }
+  return { name, resName, resSize };
+}
+
+function showCurrent(item) {
+  currentInfoEl.classList.remove('hidden');
+  curName.textContent = item.name || '(无)';
+  curResName.textContent = item.resName || '(无)';
+  curResSize.textContent = item.resSize || '(无)';
+}
+
+function upsertItem(item) {
+  const idx = items.findIndex(x => x.id === item.id);
+  if (idx >= 0) items[idx] = item;
+  else items.push(item);
+}
+
+async function persist() {
+  await chrome.storage.local.set({
+    [STORAGE_KEY]: items,
+    [LAST_ID_KEY]: currentId,
+  });
+}
+
+function renderTable() {
+  countEl.textContent = String(items.length);
+  tableBody.innerHTML = '';
+  if (items.length === 0) {
+    const tr = document.createElement('tr');
+    tr.className = 'empty-row';
+    tr.innerHTML = '<td colspan="5">暂无数据，提取或翻页后会自动收集到这里</td>';
+    tableBody.appendChild(tr);
+    return;
+  }
+  const sorted = [...items].sort((a, b) => a.id - b.id);
+  for (const it of sorted) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${it.id}</td>
+      <td>${escapeHtml(it.name)}</td>
+      <td>${escapeHtml(it.resName)}</td>
+      <td>${escapeHtml(it.resSize)}</td>
+      <td><button class="del-btn" data-id="${it.id}" title="移除">✕</button></td>
+    `;
+    tableBody.appendChild(tr);
+  }
+  tableBody.querySelectorAll('.del-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = parseInt(btn.dataset.id, 10);
+      items = items.filter(x => x.id !== id);
+      await persist();
+      renderTable();
+      setStatus(`已移除 id=${id}`);
+    });
+  });
+}
+
+async function clearAll() {
+  if (items.length === 0) return;
+  if (!confirm(`确认清空全部 ${items.length} 条已收集的条目？`)) return;
+  items = [];
+  await persist();
+  renderTable();
+  setStatus('已清空');
+}
+
+function exportHtml() {
+  if (items.length === 0) {
+    setStatus('暂无可导出的数据', 'error');
+    return;
+  }
+  const sorted = [...items].sort((a, b) => a.id - b.id);
+  const groupName = sorted.find(x => x.name)?.name || '机工社资源列表';
+  const rows = sorted.map(it => `      <tr>
+        <td>${it.id}</td>
+        <td>${escapeHtml(it.name)}</td>
+        <td>${escapeHtml(it.resName)}</td>
+        <td>${escapeHtml(it.resSize)}</td>
+        <td><a href="${escapeAttr(it.url)}" target="_blank" rel="noopener">${escapeHtml(it.url)}</a></td>
+      </tr>`).join('\n');
+  const html = `<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+<meta charset="utf-8">
+<title>${escapeHtml(groupName)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; padding: 20px; color: #222; }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  .meta { color: #666; font-size: 12px; margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; font-size: 13px; vertical-align: top; }
+  th { background: #f5f5f5; }
+  tr:nth-child(even) td { background: #fafafa; }
+  a { color: #1a73e8; text-decoration: none; word-break: break-all; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+  <h1>${escapeHtml(groupName)}</h1>
+  <div class="meta">共 ${sorted.length} 条 · 导出时间 ${new Date().toLocaleString()}</div>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>名称</th>
+        <th>资源名称</th>
+        <th>资源大小</th>
+        <th>页面 URL</th>
+      </tr>
+    </thead>
+    <tbody>
+${rows}
+    </tbody>
+  </table>
+</body>
+</html>`;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+  const ts = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const filename = `cmp-resources-${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}-${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}.html`;
+  chrome.downloads.download({ url: blobUrl, filename, saveAs: true }, (downloadId) => {
+    if (chrome.runtime.lastError) {
+      setStatus(`导出失败：${chrome.runtime.lastError.message}`, 'error');
+    } else {
+      setStatus(`已导出 ${sorted.length} 条`, 'success');
+    }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  });
+}
+
+function setStatus(msg, kind) {
+  statusEl.textContent = msg;
+  statusEl.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[c]));
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s);
+}

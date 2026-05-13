@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "机工社资源提取",
+  "version": "0.1.0",
+  "description": "提取 qr.cmpedu.com 资源页面信息，支持 id 上下翻页并导出 HTML 表格。",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "机工社资源提取"
+  },
+  "permissions": ["storage", "downloads"],
+  "host_permissions": [
+    "http://qr.cmpedu.com/*",
+    "https://qr.cmpedu.com/*"
+  ]
+}
