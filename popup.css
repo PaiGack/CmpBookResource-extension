@@ -124,6 +124,7 @@ th {
   z-index: 1;
   font-weight: 600;
 }
+tbody tr[data-id] { cursor: pointer; }
 tbody tr:hover td { background: #fafcff; }
 
 .del-btn {

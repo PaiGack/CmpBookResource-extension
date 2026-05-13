@@ -158,6 +158,8 @@ function renderTable() {
   const sorted = sortByResName(items);
   for (const it of sorted) {
     const tr = document.createElement('tr');
+    tr.dataset.id = String(it.id);
+    tr.title = '双击切换到此条目（用于翻页起点）';
     tr.innerHTML = `
       <td>${escapeHtml(it.name)}</td>
       <td>${escapeHtml(it.resName)}</td>
@@ -167,12 +169,27 @@ function renderTable() {
     tableBody.appendChild(tr);
   }
   tableBody.querySelectorAll('.del-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const id = parseInt(btn.dataset.id, 10);
       items = items.filter(x => x.id !== id);
       await persist();
       renderTable();
       setStatus(`已移除 id=${id}`);
+    });
+  });
+  tableBody.querySelectorAll('tr[data-id]').forEach(tr => {
+    tr.addEventListener('dblclick', async (e) => {
+      if (e.target.closest('.del-btn')) return;
+      const id = parseInt(tr.dataset.id, 10);
+      const it = items.find(x => x.id === id);
+      if (!it) return;
+      currentId = id;
+      currentIdEl.textContent = String(id);
+      urlInput.value = it.url || `${BASE_URL}?id=${id}`;
+      showCurrent(it);
+      await persist();
+      setStatus(`已切换到 id=${id}，可用上一个/下一个翻页`);
     });
   });
 }
