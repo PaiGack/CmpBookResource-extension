@@ -29,7 +29,7 @@ async function init() {
   if (typeof data[LAST_ID_KEY] === 'number') {
     currentId = data[LAST_ID_KEY];
     currentIdEl.textContent = String(currentId);
-    urlInput.value = String(currentId);
+    urlInput.value = `${BASE_URL}?id=${currentId}`;
     const last = items.find(x => x.id === currentId);
     if (last) showCurrent(last);
   }
@@ -96,7 +96,7 @@ async function loadId(id) {
     const item = { id, url, ...data, fetchedAt: Date.now() };
     currentId = id;
     currentIdEl.textContent = String(id);
-    urlInput.value = String(id);
+    urlInput.value = url;
     showCurrent(item);
     upsertItem(item);
     await persist();
@@ -151,15 +151,14 @@ function renderTable() {
   if (items.length === 0) {
     const tr = document.createElement('tr');
     tr.className = 'empty-row';
-    tr.innerHTML = '<td colspan="5">暂无数据，提取或翻页后会自动收集到这里</td>';
+    tr.innerHTML = '<td colspan="4">暂无数据，提取或翻页后会自动收集到这里</td>';
     tableBody.appendChild(tr);
     return;
   }
-  const sorted = [...items].sort((a, b) => a.id - b.id);
+  const sorted = sortByResName(items);
   for (const it of sorted) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${it.id}</td>
       <td>${escapeHtml(it.name)}</td>
       <td>${escapeHtml(it.resName)}</td>
       <td>${escapeHtml(it.resSize)}</td>
@@ -192,10 +191,9 @@ function exportHtml() {
     setStatus('暂无可导出的数据', 'error');
     return;
   }
-  const sorted = [...items].sort((a, b) => a.id - b.id);
+  const sorted = sortByResName(items);
   const groupName = sorted.find(x => x.name)?.name || '机工社资源列表';
   const rows = sorted.map(it => `      <tr>
-        <td>${it.id}</td>
         <td>${escapeHtml(it.name)}</td>
         <td>${escapeHtml(it.resName)}</td>
         <td>${escapeHtml(it.resSize)}</td>
@@ -224,7 +222,6 @@ function exportHtml() {
   <table>
     <thead>
       <tr>
-        <th>ID</th>
         <th>名称</th>
         <th>资源名称</th>
         <th>资源大小</th>
@@ -255,6 +252,17 @@ ${rows}
 function setStatus(msg, kind) {
   statusEl.textContent = msg;
   statusEl.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+function sortByResName(arr) {
+  return [...arr].sort((a, b) => {
+    const an = a.resName || '';
+    const bn = b.resName || '';
+    if (!an && !bn) return a.id - b.id;
+    if (!an) return 1;
+    if (!bn) return -1;
+    return an.localeCompare(bn, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+  });
 }
 
 function escapeHtml(s) {
