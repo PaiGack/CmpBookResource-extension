@@ -349,7 +349,9 @@ ${rows}
   const blobUrl = URL.createObjectURL(blob);
   const ts = new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  const filename = `cmp-resources-${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}-${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}.html`;
+  const stamp = `${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}-${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}`;
+  const safeName = sanitizeFilename(groupName);
+  const filename = `机工社资源提取+${safeName}+${sorted.length}-${stamp}.html`;
   chrome.downloads.download({ url: blobUrl, filename, saveAs: true }, (downloadId) => {
     if (chrome.runtime.lastError) {
       setStatus(`导出失败：${chrome.runtime.lastError.message}`, 'error');
@@ -388,4 +390,11 @@ function escapeHtml(s) {
 
 function escapeAttr(s) {
   return escapeHtml(s);
+}
+
+function sanitizeFilename(s) {
+  return String(s ?? '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
